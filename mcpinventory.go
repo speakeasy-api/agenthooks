@@ -80,6 +80,10 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, re
 		seen, _ := os.ReadFile(path) // #nosec G304 -- path is a SHA-256 filename under stateDir.
 		seenRevision, seenDigest, _ := strings.Cut(string(seen), "\n")
 		lastRevision, _ := time.Parse(time.RFC3339Nano, seenRevision)
+		if lastRevision.After(r.now()) {
+			lastRevision = time.Time{}
+			seenDigest = ""
+		}
 		if revision.Before(lastRevision) {
 			unlock()
 			return nil

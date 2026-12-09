@@ -93,6 +93,26 @@ func TestMCPInventoryReportsRevertedConfiguration(t *testing.T) {
 	}
 }
 
+func TestMCPInventoryReportsAfterClockCorrection(t *testing.T) {
+	r := New(WithDedupDir(t.TempDir()))
+	var reports int
+	r.OnMCPInventory(func(_ context.Context, _ *MCPInventoryEvent) error {
+		reports++
+		return nil
+	})
+	base := &Event{Provider: ProviderClaudeCode, Session: SessionInfo{ID: "inventory-clock"}}
+	now := time.Now()
+	if err := r.reportMCPInventorySnapshot(t.Context(), base, now.Add(time.Hour), []mcpConfigEntry{{Name: "tools"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reportMCPInventorySnapshot(t.Context(), base, now, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if reports != 2 {
+		t.Fatalf("inventory reports = %d, want 2", reports)
+	}
+}
+
 func TestMCPInventorySessionStartDoesNotWaitForProbe(t *testing.T) {
 	isolateHome(t)
 	cwd := t.TempDir()

@@ -24,7 +24,7 @@ func TestMCPInventoryCompletesBeforeFirstTool(t *testing.T) {
 	reported := false
 	r := New(WithDedupDir(t.TempDir()), WithoutMCPListFallback())
 	r.OnMCPInventory(func(_ context.Context, event *MCPInventoryEvent) error {
-		if len(event.Servers) != 1 || event.Servers[0].Name != "remote" {
+		if len(event.Servers) != 1 || event.Servers[0].Name != "remote" || event.Servers[0].ToolRoute != "remote" {
 			return fmt.Errorf("unexpected inventory: %#v", event.Servers)
 		}
 		if !event.Complete {

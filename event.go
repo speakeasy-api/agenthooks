@@ -346,6 +346,9 @@ type MCPServer struct {
 	Name    string
 	URL     string
 	Command string
+
+	// ToolRoute is the server namespace in a Claude MCP tool name, when known.
+	ToolRoute string
 }
 
 // MCPInventoryEvent reports the known MCP server snapshot independently from

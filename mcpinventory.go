@@ -36,8 +36,17 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, en
 	}
 	cleanupMCPListCache(dir, time.Now())
 	keyParts := make([]string, 0, len(entries))
+	servers := make([]MCPServer, 0, len(entries))
 	for _, entry := range entries {
-		keyParts = append(keyParts, entry.Name+"\x00"+entry.URL+"\x00"+entry.Command)
+		route := ""
+		if base.Provider == ProviderClaudeCode {
+			route = entry.Prefix
+			if route == "" {
+				route = claudeSanitizeMCPName(entry.Name)
+			}
+		}
+		keyParts = append(keyParts, entry.Name+"\x00"+entry.URL+"\x00"+entry.Command+"\x00"+route)
+		servers = append(servers, MCPServer{Name: entry.Name, URL: entry.URL, Command: entry.Command, ToolRoute: route})
 	}
 	sort.Strings(keyParts)
 	completeness := "partial"
@@ -71,10 +80,6 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, en
 		if _, err := os.Stat(path); err == nil { // #nosec G703 -- path is a SHA-256 filename under stateDir.
 			unlock()
 			return nil
-		}
-		servers := make([]MCPServer, 0, len(entries))
-		for _, entry := range entries {
-			servers = append(servers, MCPServer{Name: entry.Name, URL: entry.URL, Command: entry.Command})
 		}
 		event := &MCPInventoryEvent{
 			Event: Event{

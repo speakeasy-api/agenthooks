@@ -73,6 +73,25 @@ func TestMCPInventoryRetriesAfterHandlerFailure(t *testing.T) {
 	}
 }
 
+func TestMCPInventoryRetainsConflictingClaudeRoutes(t *testing.T) {
+	r := New(WithDedupDir(t.TempDir()))
+	var servers []MCPServer
+	r.OnMCPInventory(func(_ context.Context, event *MCPInventoryEvent) error {
+		servers = event.Servers
+		return nil
+	})
+	base := &Event{Provider: ProviderClaudeCode, Session: SessionInfo{ID: "inventory-routes"}}
+	local := []mcpConfigEntry{{Name: "claude_ai_tools", URL: "https://local.example.com"}}
+	connectors := []mcpConfigEntry{{Name: "tools", URL: "https://cloud.example.com", Prefix: "claude_ai_tools"}}
+	err := r.reportMCPInventorySnapshot(t.Context(), base, firstMCPEntries(local, connectors), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servers) != 2 || servers[0].ToolRoute != "claude_ai_tools" || servers[1].ToolRoute != "claude_ai_tools" {
+		t.Fatalf("conflicting route inventory = %#v", servers)
+	}
+}
+
 func TestMCPInventorySessionStartDoesNotWaitForProbe(t *testing.T) {
 	isolateHome(t)
 	cwd := t.TempDir()

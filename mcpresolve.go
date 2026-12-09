@@ -473,15 +473,17 @@ func parseMCPServersJSON(data []byte) []mcpConfigEntry {
 }
 
 func firstMCPEntries(groups ...[]mcpConfigEntry) []mcpConfigEntry {
-	seen := map[string]bool{}
+	type routeKey struct{ namespace, name string }
+	seen := map[routeKey]bool{}
 	var out []mcpConfigEntry
 	for _, group := range groups {
 		for _, entry := range group {
-			key := entry.Prefix
-			if key == "" {
-				key = entry.Name
+			namespace := entry.Prefix
+			if namespace == "" {
+				namespace = entry.Name
 			}
-			if key == "" || seen[key] {
+			key := routeKey{namespace: namespace, name: entry.Name}
+			if namespace == "" || seen[key] {
 				continue
 			}
 			seen[key] = true

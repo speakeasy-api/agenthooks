@@ -22,11 +22,12 @@ func (r *Runner) reportMCPInventory(ctx context.Context, base *Event, waitForPro
 		return nil
 	}
 
+	revision := r.now()
 	entries, complete := r.effectiveMCPInventory(ctx, base, waitForProbe)
-	return r.reportMCPInventorySnapshot(ctx, base, entries, complete)
+	return r.reportMCPInventorySnapshot(ctx, base, revision, entries, complete)
 }
 
-func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, entries []mcpConfigEntry, complete bool) error {
+func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, revision time.Time, entries []mcpConfigEntry, complete bool) error {
 	if r.mcpResolveOff || len(r.hMCPInventory) == 0 || base.Session.ID == "" {
 		return nil
 	}
@@ -53,14 +54,13 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, en
 	if complete {
 		completeness = "complete"
 	}
-	sum := sha256.Sum256([]byte(string(base.Provider) + "\x00" + base.Session.ID + "\x00" + completeness + "\x00" + strings.Join(keyParts, "\x00")))
-	path := filepath.Join(dir, hex.EncodeToString(sum[:])[:32])
+	sum := sha256.Sum256([]byte(completeness + "\x00" + strings.Join(keyParts, "\x00")))
+	digest := hex.EncodeToString(sum[:])
+	session := sha256.Sum256([]byte(string(base.Provider) + "\x00" + base.Session.ID))
+	path := filepath.Join(dir, hex.EncodeToString(session[:])[:32])
 
 	deadline := time.Now().Add(mcpListWaitTimeout)
 	for {
-		if _, err := os.Stat(path); err == nil { // #nosec G703 -- path is a SHA-256 filename under stateDir.
-			return nil
-		}
 		unlock, ok, err := tryMCPListLock(path + ".lock")
 		if err != nil {
 			return fmt.Errorf("lock MCP inventory report: %w", err)
@@ -77,38 +77,42 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, en
 			continue
 		}
 
-		if _, err := os.Stat(path); err == nil { // #nosec G703 -- path is a SHA-256 filename under stateDir.
+		seen, _ := os.ReadFile(path) // #nosec G304 -- path is a SHA-256 filename under stateDir.
+		seenRevision, seenDigest, _ := strings.Cut(string(seen), "\n")
+		lastRevision, _ := time.Parse(time.RFC3339Nano, seenRevision)
+		if revision.Before(lastRevision) {
 			unlock()
 			return nil
 		}
-		event := &MCPInventoryEvent{
-			Event: Event{
-				Provider:            base.Provider,
-				Variant:             base.Variant,
-				NativeName:          "MCPInventory",
-				Kind:                KindMCPInventory,
-				Time:                r.now(),
-				Session:             base.Session,
-				Agent:               base.Agent,
-				DetectionConfidence: base.DetectionConfidence,
-				Backfilled:          true,
-				Raw:                 nil,
-			},
-			Servers:  servers,
-			Complete: complete,
-		}
-		_, dispatchErr := r.dispatch(ctx, event)
-		if dispatchErr == nil {
-			file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G703 -- path is a SHA-256 filename under stateDir.
-			if err == nil {
-				err = file.Close()
+		if seenDigest != digest {
+			event := &MCPInventoryEvent{
+				Event: Event{
+					Provider:            base.Provider,
+					Variant:             base.Variant,
+					NativeName:          "MCPInventory",
+					Kind:                KindMCPInventory,
+					Time:                revision,
+					Session:             base.Session,
+					Agent:               base.Agent,
+					DetectionConfidence: base.DetectionConfidence,
+					Backfilled:          true,
+					Raw:                 nil,
+				},
+				Servers:  servers,
+				Complete: complete,
 			}
-			if err != nil && !os.IsExist(err) {
-				dispatchErr = fmt.Errorf("mark MCP inventory reported: %w", err)
+			if _, err := r.dispatch(ctx, event); err != nil {
+				unlock()
+				return err
 			}
 		}
+		record := revision.UTC().Format(time.RFC3339Nano) + "\n" + digest
+		err = os.WriteFile(path, []byte(record), 0o600) // #nosec G703 -- path is a SHA-256 filename under stateDir.
 		unlock()
-		return dispatchErr
+		if err != nil {
+			return fmt.Errorf("mark MCP inventory reported: %w", err)
+		}
+		return nil
 	}
 }
 

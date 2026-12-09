@@ -73,6 +73,26 @@ func TestMCPInventoryRetriesAfterHandlerFailure(t *testing.T) {
 	}
 }
 
+func TestMCPInventoryReportsRevertedConfiguration(t *testing.T) {
+	r := New(WithDedupDir(t.TempDir()))
+	var urls []string
+	r.OnMCPInventory(func(_ context.Context, event *MCPInventoryEvent) error {
+		urls = append(urls, event.Servers[0].URL)
+		return nil
+	})
+	base := &Event{Provider: ProviderClaudeCode, Session: SessionInfo{ID: "inventory-revert"}}
+	now := time.Now()
+	for i, url := range []string{"https://first.example.com", "https://second.example.com", "https://first.example.com", "https://first.example.com"} {
+		err := r.reportMCPInventorySnapshot(t.Context(), base, now.Add(time.Duration(i)), []mcpConfigEntry{{Name: "tools", URL: url}}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(urls, ","); got != "https://first.example.com,https://second.example.com,https://first.example.com" {
+		t.Fatalf("reported targets = %s", got)
+	}
+}
+
 func TestMCPInventorySessionStartDoesNotWaitForProbe(t *testing.T) {
 	isolateHome(t)
 	cwd := t.TempDir()

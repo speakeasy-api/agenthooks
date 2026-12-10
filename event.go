@@ -373,11 +373,21 @@ type ToolPreEvent struct {
 	// MCPInventory is the complete snapshot collected for an MCP call. Nil
 	// means unavailable; a non-nil empty slice means no servers were found.
 	MCPInventory []MCPServer
+
+	// MCPInventoryCollectedAt is when the complete snapshot was assembled.
+	MCPInventoryCollectedAt time.Time
 }
 
 type PermissionEvent struct {
 	Event
 	Tool ToolCall
+
+	// MCPInventory is the complete snapshot collected for an MCP call. Nil
+	// means unavailable; a non-nil empty slice means no servers were found.
+	MCPInventory []MCPServer
+
+	// MCPInventoryCollectedAt is when the complete snapshot was assembled.
+	MCPInventoryCollectedAt time.Time
 }
 
 type ToolPostEvent struct {

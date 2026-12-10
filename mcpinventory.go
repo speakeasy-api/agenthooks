@@ -38,6 +38,7 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, typed any, entr
 	if r.mcpResolveOff || len(r.hMCPInventory) == 0 || base.Session.ID == "" {
 		return nil
 	}
+	collectedAt := r.now()
 	keyParts := make([]string, 0, len(entries))
 	servers := make([]MCPServer, 0, len(entries))
 	for _, entry := range entries {
@@ -51,8 +52,15 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, typed any, entr
 		keyParts = append(keyParts, entry.Name+"\x00"+entry.URL+"\x00"+entry.Command+"\x00"+route)
 		servers = append(servers, MCPServer{Name: entry.Name, URL: entry.URL, Command: entry.Command, ToolRoute: route})
 	}
-	if pre, ok := typed.(*ToolPreEvent); ok && complete {
-		pre.MCPInventory = servers
+	if complete {
+		switch event := typed.(type) {
+		case *ToolPreEvent:
+			event.MCPInventory = servers
+			event.MCPInventoryCollectedAt = collectedAt
+		case *PermissionEvent:
+			event.MCPInventory = servers
+			event.MCPInventoryCollectedAt = collectedAt
+		}
 	}
 	dir := filepath.Join(r.stateDir(), "agenthooks-mcp-reported")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -98,7 +106,7 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, typed any, entr
 				Variant:             base.Variant,
 				NativeName:          "MCPInventory",
 				Kind:                KindMCPInventory,
-				Time:                r.now(),
+				Time:                collectedAt,
 				Session:             base.Session,
 				Agent:               base.Agent,
 				DetectionConfidence: base.DetectionConfidence,

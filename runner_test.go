@@ -101,6 +101,34 @@ func TestMCPInventoryRetainsConflictingClaudeRoutes(t *testing.T) {
 	}
 }
 
+func TestPermissionCarriesCompleteMCPInventoryAfterDeduplication(t *testing.T) {
+	r := New(WithDedupDir(t.TempDir()))
+	reports := 0
+	var reportedAt time.Time
+	r.OnMCPInventory(func(_ context.Context, event *MCPInventoryEvent) error {
+		reports++
+		reportedAt = event.Time
+		return nil
+	})
+	event := Event{Provider: ProviderClaudeCode, Kind: KindPermission, Session: SessionInfo{ID: "permission-inventory"}}
+	entries := []mcpConfigEntry{{Name: "tools", URL: "https://tools.example.com"}}
+	for attempt := range 2 {
+		permission := &PermissionEvent{Event: event}
+		if err := r.reportMCPInventorySnapshot(t.Context(), permission, entries, true); err != nil {
+			t.Fatal(err)
+		}
+		if len(permission.MCPInventory) != 1 || permission.MCPInventory[0].URL != entries[0].URL {
+			t.Fatalf("permission inventory = %#v", permission.MCPInventory)
+		}
+		if permission.MCPInventoryCollectedAt.IsZero() || (attempt == 0 && !permission.MCPInventoryCollectedAt.Equal(reportedAt)) {
+			t.Fatalf("permission collection time = %v, standalone = %v", permission.MCPInventoryCollectedAt, reportedAt)
+		}
+	}
+	if reports != 1 {
+		t.Fatalf("standalone reports = %d, want 1", reports)
+	}
+}
+
 func TestMCPInventorySessionStartDoesNotWaitForProbe(t *testing.T) {
 	isolateHome(t)
 	cwd := t.TempDir()

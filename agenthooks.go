@@ -394,8 +394,9 @@ func (r *Runner) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	// The first MCP gate waits for provider discovery and inventory delivery.
 	// All work shares the hook deadline so timeout policy applies before exit.
 	tool := toolOf(typed)
-	if hctx.Err() == nil && shouldReportMCPInventory(base, tool) {
-		err := r.reportMCPInventory(hctx, base, base.Kind != KindSessionStart)
+	if hctx.Err() == nil && !r.mcpResolveOff && len(r.hMCPInventory) != 0 && base.Session.ID != "" && shouldReportMCPInventory(base, tool) {
+		entries, complete := r.effectiveMCPInventory(hctx, base, base.Kind != KindSessionStart)
+		err := r.reportMCPInventorySnapshot(hctx, typed, entries, complete)
 		if err != nil {
 			r.logger.Error("agenthooks: MCP inventory handler failed", "error", err)
 		}

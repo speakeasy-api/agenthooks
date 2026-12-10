@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,15 +81,23 @@ func TestMCPInventoryRetainsConflictingClaudeRoutes(t *testing.T) {
 		servers = event.Servers
 		return nil
 	})
-	base := &Event{Provider: ProviderClaudeCode, Session: SessionInfo{ID: "inventory-routes"}}
+	pre := &ToolPreEvent{Event: Event{Provider: ProviderClaudeCode, Kind: KindToolPre, Session: SessionInfo{ID: "inventory-routes"}}}
 	local := []mcpConfigEntry{{Name: "claude_ai_tools", URL: "https://local.example.com"}}
 	connectors := []mcpConfigEntry{{Name: "tools", URL: "https://cloud.example.com", Prefix: "claude_ai_tools"}}
-	err := r.reportMCPInventorySnapshot(t.Context(), base, firstMCPEntries(local, connectors), true)
+	entries := firstMCPEntries(local, connectors)
+	err := r.reportMCPInventorySnapshot(t.Context(), pre, entries, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(servers) != 2 || servers[0].ToolRoute != "claude_ai_tools" || servers[1].ToolRoute != "claude_ai_tools" {
 		t.Fatalf("conflicting route inventory = %#v", servers)
+	}
+	repeat := &ToolPreEvent{Event: pre.Event}
+	if err := r.reportMCPInventorySnapshot(t.Context(), repeat, entries, true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(repeat.MCPInventory, servers) {
+		t.Fatalf("tool inventory after standalone report was deduplicated = %#v", repeat.MCPInventory)
 	}
 }
 

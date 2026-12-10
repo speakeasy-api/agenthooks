@@ -105,7 +105,7 @@ func (r *Runner) serve(ctx context.Context, inv *invocation, stdin io.Reader, st
 		}
 		if reportInventory {
 			inventoryCtx, inventoryCancel := context.WithTimeout(withLogger(ctx, r.logger), deadline)
-			err := r.reportMCPInventorySnapshot(inventoryCtx, base, inventory, inventoryComplete)
+			err := r.reportMCPInventorySnapshot(inventoryCtx, typed, inventory, inventoryComplete)
 			inventoryCancel()
 			if err != nil {
 				r.logger.Error("agenthooks: MCP inventory handler failed", "error", err)

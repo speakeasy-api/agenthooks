@@ -369,6 +369,10 @@ type PromptEvent struct {
 type ToolPreEvent struct {
 	Event
 	Tool ToolCall
+
+	// MCPInventory is the complete snapshot collected for an MCP call. Nil
+	// means unavailable; a non-nil empty slice means no servers were found.
+	MCPInventory []MCPServer
 }
 
 type PermissionEvent struct {

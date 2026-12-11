@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func TestMCPInventoryCompletesBeforeFirstTool(t *testing.T) {
 	reported := false
 	r := New(WithDedupDir(t.TempDir()), WithoutMCPListFallback())
 	r.OnMCPInventory(func(_ context.Context, event *MCPInventoryEvent) error {
-		if len(event.Servers) != 1 || event.Servers[0].Name != "remote" {
+		if len(event.Servers) != 1 || event.Servers[0].Name != "remote" || event.Servers[0].ToolRoute != "remote" {
 			return fmt.Errorf("unexpected inventory: %#v", event.Servers)
 		}
 		if !event.Complete {
@@ -70,6 +71,61 @@ func TestMCPInventoryRetriesAfterHandlerFailure(t *testing.T) {
 	runWith(t, r, claudeArgs(), payload)
 	if attempts != 2 {
 		t.Fatalf("inventory attempts = %d, want 2", attempts)
+	}
+}
+
+func TestMCPInventoryRetainsConflictingClaudeRoutes(t *testing.T) {
+	r := New(WithDedupDir(t.TempDir()))
+	var servers []MCPServer
+	r.OnMCPInventory(func(_ context.Context, event *MCPInventoryEvent) error {
+		servers = event.Servers
+		return nil
+	})
+	pre := &ToolPreEvent{Event: Event{Provider: ProviderClaudeCode, Kind: KindToolPre, Session: SessionInfo{ID: "inventory-routes"}}}
+	local := []mcpConfigEntry{{Name: "claude_ai_tools", URL: "https://local.example.com"}}
+	connectors := []mcpConfigEntry{{Name: "tools", URL: "https://cloud.example.com", Prefix: "claude_ai_tools"}}
+	entries := firstMCPEntries(local, connectors)
+	err := r.reportMCPInventorySnapshot(t.Context(), pre, entries, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servers) != 2 || servers[0].ToolRoute != "claude_ai_tools" || servers[1].ToolRoute != "claude_ai_tools" {
+		t.Fatalf("conflicting route inventory = %#v", servers)
+	}
+	repeat := &ToolPreEvent{Event: pre.Event}
+	if err := r.reportMCPInventorySnapshot(t.Context(), repeat, entries, true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(repeat.MCPInventory, servers) {
+		t.Fatalf("tool inventory after standalone report was deduplicated = %#v", repeat.MCPInventory)
+	}
+}
+
+func TestPermissionCarriesCompleteMCPInventoryAfterDeduplication(t *testing.T) {
+	r := New(WithDedupDir(t.TempDir()))
+	reports := 0
+	var reportedAt time.Time
+	r.OnMCPInventory(func(_ context.Context, event *MCPInventoryEvent) error {
+		reports++
+		reportedAt = event.Time
+		return nil
+	})
+	event := Event{Provider: ProviderClaudeCode, Kind: KindPermission, Session: SessionInfo{ID: "permission-inventory"}}
+	entries := []mcpConfigEntry{{Name: "tools", URL: "https://tools.example.com"}}
+	for attempt := range 2 {
+		permission := &PermissionEvent{Event: event}
+		if err := r.reportMCPInventorySnapshot(t.Context(), permission, entries, true); err != nil {
+			t.Fatal(err)
+		}
+		if len(permission.MCPInventory) != 1 || permission.MCPInventory[0].URL != entries[0].URL {
+			t.Fatalf("permission inventory = %#v", permission.MCPInventory)
+		}
+		if permission.MCPInventoryCollectedAt.IsZero() || (attempt == 0 && !permission.MCPInventoryCollectedAt.Equal(reportedAt)) {
+			t.Fatalf("permission collection time = %v, standalone = %v", permission.MCPInventoryCollectedAt, reportedAt)
+		}
+	}
+	if reports != 1 {
+		t.Fatalf("standalone reports = %d, want 1", reports)
 	}
 }
 

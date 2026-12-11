@@ -14,31 +14,59 @@ import (
 
 func shouldReportMCPInventory(base *Event, tool *ToolCall) bool {
 	return base.Kind == KindSessionStart || base.NativeName == "ConfigChange" ||
-		((base.Kind == KindToolPre || base.Kind == KindPermission) && tool != nil && tool.MCP != nil)
+		((base.Kind == KindToolPre || base.Kind == KindPermission) && isMCPInventoryTool(base.Provider, tool))
 }
 
-func (r *Runner) reportMCPInventory(ctx context.Context, base *Event, waitForProbe bool) error {
+func isMCPInventoryTool(provider Provider, tool *ToolCall) bool {
+	if tool == nil {
+		return false
+	}
+	if tool.MCP != nil {
+		return true
+	}
+	if provider == ProviderCodex {
+		switch tool.Name {
+		case "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource":
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, typed any, entries []mcpConfigEntry, complete bool) error {
+	base := eventOf(typed)
 	if r.mcpResolveOff || len(r.hMCPInventory) == 0 || base.Session.ID == "" {
 		return nil
 	}
-
-	entries, complete := r.effectiveMCPInventory(ctx, base, waitForProbe)
-	return r.reportMCPInventorySnapshot(ctx, base, entries, complete)
-}
-
-func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, entries []mcpConfigEntry, complete bool) error {
-	if r.mcpResolveOff || len(r.hMCPInventory) == 0 || base.Session.ID == "" {
-		return nil
+	collectedAt := r.now()
+	keyParts := make([]string, 0, len(entries))
+	servers := make([]MCPServer, 0, len(entries))
+	for _, entry := range entries {
+		route := ""
+		if base.Provider == ProviderClaudeCode {
+			route = entry.Prefix
+			if route == "" {
+				route = claudeSanitizeMCPName(entry.Name)
+			}
+		}
+		keyParts = append(keyParts, entry.Name+"\x00"+entry.URL+"\x00"+entry.Command+"\x00"+route)
+		servers = append(servers, MCPServer{Name: entry.Name, URL: entry.URL, Command: entry.Command, ToolRoute: route})
+	}
+	if complete {
+		switch event := typed.(type) {
+		case *ToolPreEvent:
+			event.MCPInventory = servers
+			event.MCPInventoryCollectedAt = collectedAt
+		case *PermissionEvent:
+			event.MCPInventory = servers
+			event.MCPInventoryCollectedAt = collectedAt
+		}
 	}
 	dir := filepath.Join(r.stateDir(), "agenthooks-mcp-reported")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create MCP inventory report directory: %w", err)
 	}
 	cleanupMCPListCache(dir, time.Now())
-	keyParts := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		keyParts = append(keyParts, entry.Name+"\x00"+entry.URL+"\x00"+entry.Command)
-	}
 	sort.Strings(keyParts)
 	completeness := "partial"
 	if complete {
@@ -72,17 +100,13 @@ func (r *Runner) reportMCPInventorySnapshot(ctx context.Context, base *Event, en
 			unlock()
 			return nil
 		}
-		servers := make([]MCPServer, 0, len(entries))
-		for _, entry := range entries {
-			servers = append(servers, MCPServer{Name: entry.Name, URL: entry.URL, Command: entry.Command})
-		}
 		event := &MCPInventoryEvent{
 			Event: Event{
 				Provider:            base.Provider,
 				Variant:             base.Variant,
 				NativeName:          "MCPInventory",
 				Kind:                KindMCPInventory,
-				Time:                r.now(),
+				Time:                collectedAt,
 				Session:             base.Session,
 				Agent:               base.Agent,
 				DetectionConfidence: base.DetectionConfidence,

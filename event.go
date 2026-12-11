@@ -194,6 +194,15 @@ type ToolCall struct {
 	RawInput json.RawMessage
 }
 
+// MCPServerProvenance describes the registration reported by the host.
+// Name can differ from the server namespace encoded in the tool name.
+type MCPServerProvenance struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	// BuiltIn is true only when explicitly reported, never inferred from Source.
+	BuiltIn bool `json:"built_in,omitempty"`
+}
+
 // MCPCall carries the decoded MCP tool identity plus the server's transport.
 // Cursor and Gemini MCP events ship url/command in the hook payload; elsewhere
 // the runner resolves them from provider config (quirk #25) and flags the
@@ -207,6 +216,8 @@ type MCPCall struct {
 	// files rather than carried by the event payload. Config-resolved
 	// transport is best-effort: treat it as advisory, not authoritative.
 	FromConfig bool
+	// Provenance is nil when the hook did not report server provenance.
+	Provenance *MCPServerProvenance `json:",omitempty"`
 }
 
 var canonicalNames = map[string]CanonicalTool{
@@ -393,6 +404,9 @@ type MCPServer struct {
 	Name    string
 	URL     string
 	Command string
+
+	// ToolRoute is the server namespace in a Claude MCP tool name, when known.
+	ToolRoute string
 }
 
 // MCPInventoryEvent reports the known MCP server snapshot independently from
@@ -413,11 +427,25 @@ type PromptEvent struct {
 type ToolPreEvent struct {
 	Event
 	Tool ToolCall
+
+	// MCPInventory is the complete snapshot collected for an MCP call. Nil
+	// means unavailable; a non-nil empty slice means no servers were found.
+	MCPInventory []MCPServer
+
+	// MCPInventoryCollectedAt is when the complete snapshot was assembled.
+	MCPInventoryCollectedAt time.Time
 }
 
 type PermissionEvent struct {
 	Event
 	Tool ToolCall
+
+	// MCPInventory is the complete snapshot collected for an MCP call. Nil
+	// means unavailable; a non-nil empty slice means no servers were found.
+	MCPInventory []MCPServer
+
+	// MCPInventoryCollectedAt is when the complete snapshot was assembled.
+	MCPInventoryCollectedAt time.Time
 }
 
 type ToolPostEvent struct {

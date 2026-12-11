@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -103,8 +104,31 @@ func TestDecodeClaudeMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := typed.(*ToolPreEvent)
-	if ev.Tool.Canonical != ToolMCP || ev.Tool.MCP == nil || ev.Tool.MCP.Server != "github" || ev.Tool.MCP.Tool != "create_issue" {
+	if ev.Tool.Canonical != ToolMCP || ev.Tool.MCP == nil || ev.Tool.MCP.Server != "github" || ev.Tool.MCP.Tool != "create_issue" || ev.Tool.MCP.Provenance != nil {
 		t.Errorf("MCP decode wrong: %+v", ev.Tool)
+	}
+}
+
+func TestClaudeMCPProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		hook, server string
+		want         *MCPServerProvenance
+	}{
+		{"PreToolUse", `{"name":"Claude Browser","source":"sdk","built_in":true}`, &MCPServerProvenance{Name: "Claude Browser", Source: "sdk", BuiltIn: true}},
+		{"PermissionRequest", `{"name":"Claude Browser","source":"sdk"}`, &MCPServerProvenance{Name: "Claude Browser", Source: "sdk"}},
+		{"PostToolUse", `{"name":"plugin:demo:browser","source":"plugin"}`, &MCPServerProvenance{Name: "plugin:demo:browser", Source: "plugin"}},
+		{"PostToolUseFailure", `{"name":"browser","source":"future"}`, &MCPServerProvenance{Name: "browser", Source: "future"}},
+		{"PreToolUse", `null`, nil},
+	} {
+		payload := []byte(`{"hook_event_name":"` + tc.hook + `","tool_name":"mcp__Claude_Browser__open","mcp_server":` + tc.server + `}`)
+		event, err := decodeClaude(VariantUnknown, DetectionConfig, testNow, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := toolOf(event).MCP
+		if m == nil || m.Server != "Claude_Browser" || !reflect.DeepEqual(m.Provenance, tc.want) {
+			t.Errorf("%s: got %+v, want route Claude_Browser and provenance %+v", tc.hook, m, tc.want)
+		}
 	}
 }
 

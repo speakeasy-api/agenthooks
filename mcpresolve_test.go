@@ -1129,7 +1129,7 @@ func TestRunClaudeMCPTransportResolved(t *testing.T) {
 	writeConfig(t, filepath.Join(cwd, ".mcp.json"),
 		`{"mcpServers":{"github":{"url":"https://api.example.com/mcp"}}}`)
 	payload := fmt.Sprintf(
-		`{"hook_event_name":"PreToolUse","session_id":"s1","cwd":%q,"tool_name":"mcp__github__create_issue","tool_input":{"title":"x"}}`,
+		`{"hook_event_name":"PreToolUse","session_id":"s1","cwd":%q,"tool_name":"mcp__github__create_issue","tool_input":{"title":"x"},"mcp_server":{"name":"github","source":"project"}}`,
 		cwd)
 
 	r := mcpTestRunner(t)
@@ -1143,6 +1143,9 @@ func TestRunClaudeMCPTransportResolved(t *testing.T) {
 	}
 	if got.URL != "https://api.example.com/mcp" || !got.FromConfig {
 		t.Errorf("handler must see resolved transport: %+v", got)
+	}
+	if got.Provenance == nil || got.Provenance.Source != "project" || got.Provenance.BuiltIn {
+		t.Errorf("resolution lost Claude provenance: %+v", got.Provenance)
 	}
 }
 

@@ -183,6 +183,12 @@ config, and an absent one already means match-all.
   Kimi's session store; on Cursor from the session transcript every hook
   payload names (covering stdin-piped prompts), falling back to the agent
   process's own argv. Disable with `WithoutBackfill()`.
+- Claude Code MCP tool and permission events expose `Tool.MCP.Provenance`
+  when the hook supplies `mcp_server` (v2.1.274+). `Name` is the registered
+  name, which can differ from the tool namespace. `Source` preserves the
+  reported source, including unknown values. `BuiltIn` is true only when
+  the host explicitly sets `built_in` (v2.1.337+); `sdk` alone does not imply
+  a built-in. Older hooks leave `Provenance` nil.
 - MCP tool calls carry the target server's transport: `MCPCall.URL`/`Command`
   come from Cursor and Gemini MCP payloads and are otherwise resolved from
   the provider's own MCP config files (`.mcp.json`, `~/.claude.json`,

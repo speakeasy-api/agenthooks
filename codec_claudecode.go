@@ -56,7 +56,10 @@ type claudeIn struct {
 }
 
 func decodeClaude(v Variant, conf DetectionConfidence, now time.Time, payload []byte) (any, error) {
-	var in claudeIn
+	var in struct {
+		claudeIn
+		MCPServer *MCPServerProvenance `json:"mcp_server"`
+	}
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, err
 	}
@@ -85,7 +88,10 @@ func decodeClaude(v Variant, conf DetectionConfidence, now time.Time, payload []
 	if in.AgentID != "" || in.AgentType != "" {
 		base.Agent = &AgentInfo{ID: in.AgentID, Type: in.AgentType}
 	}
-	typed := buildClaudeShaped(base, &in)
+	typed := buildClaudeShaped(base, &in.claudeIn)
+	if tool := toolOf(typed); tool != nil && tool.MCP != nil {
+		tool.MCP.Provenance = in.MCPServer
+	}
 	if event, ok := typed.(*ToolPostEvent); ok {
 		backfillClaudeSkillOutput(event)
 	}

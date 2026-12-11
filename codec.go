@@ -31,12 +31,23 @@ type wireResponse struct {
 // quirk #11; Claude empty stdout is not a decision, quirk #17). Codex treats
 // empty stdout as "no opinion" and rejects unknown JSON (quirk #8). Kimi
 // appends exit-0 stdout to the model context, so its no-op must be empty
-// stdout (quirk #23).
+// stdout (quirk #23). Antigravity reads {} as a PreToolUse deny, so its no-op
+// is empty stdout too (quirk #52).
 func noOpResponse(p Provider) wireResponse {
-	if p == ProviderCodex || p == ProviderKimi {
+	if p == ProviderCodex || p == ProviderKimi || p == ProviderAntigravity {
 		return wireResponse{}
 	}
 	return wireResponse{Stdout: []byte("{}")}
+}
+
+// passthroughResponse is the no-opinion answer for one event. Antigravity
+// PreToolUse requires a decision and treats empty output as deny, while
+// "allow" defers to the next hook or the default policy (quirk #52).
+func passthroughResponse(p Provider, native string) wireResponse {
+	if p == ProviderAntigravity && native == "PreToolUse" {
+		return wireResponse{Stdout: []byte(`{"decision":"allow"}`)}
+	}
+	return noOpResponse(p)
 }
 
 func joinContext(ss []string) string { return strings.Join(ss, "\n") }
@@ -58,8 +69,12 @@ func decodePayload(p Provider, v Variant, conf DetectionConfidence, now time.Tim
 		return decodeOpenClawLine(v, conf, now, payload)
 	case ProviderKimi:
 		return decodeKimi(v, conf, now, payload)
-	case ProviderCopilot:
+	case ProviderAntigravity:
+		return decodeAntigravity("", v, conf, now, payload)
+	case ProviderCopilotCLI:
 		return decodeCopilot(v, conf, now, payload)
+	case ProviderVSCodeCopilot:
+		return decodeVSCode(v, conf, now, payload)
 	}
 	return nil, fmt.Errorf("agenthooks: unknown provider %q", p)
 }
@@ -103,8 +118,12 @@ func encodeDecision(typed any, d decisionCore) (wireResponse, error) {
 		return wireResponse{Stdout: out}, nil
 	case ProviderKimi:
 		return encodeKimi(base, d)
-	case ProviderCopilot:
+	case ProviderAntigravity:
+		return encodeAntigravity(base, d)
+	case ProviderCopilotCLI:
 		return encodeCopilot(base, d)
+	case ProviderVSCodeCopilot:
+		return encodeVSCode(base, d)
 	}
 	return wireResponse{}, fmt.Errorf("agenthooks: unknown provider %q", base.Provider)
 }

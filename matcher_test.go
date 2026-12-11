@@ -73,6 +73,17 @@ func TestCapabilityDivergences(t *testing.T) {
 	if Capabilities(ProviderOpenCode, "", KindStop).Has(CapContinueAgent) {
 		t.Error("opencode session.idle cannot continue the agent")
 	}
+	for _, kind := range []EventKind{KindSubagentStart, KindCompactPre} {
+		if got := Capabilities(ProviderVSCodeCopilot, "", kind); len(got) != 0 {
+			t.Errorf("VS Code %s is observe-only; capabilities = %v", kind, got)
+		}
+	}
+	for _, kind := range []EventKind{KindStop, KindSubagentStop} {
+		got := Capabilities(ProviderVSCodeCopilot, "", kind)
+		if !got.Has(CapContinueAgent) || !got.Has(CapSystemMessage) || got.Has(CapStopAgent) {
+			t.Errorf("VS Code %s stop capabilities = %v", kind, got)
+		}
+	}
 	e := &Event{Provider: ProviderCursor, Kind: KindToolPre}
 	if !e.Can(CapDeny) {
 		t.Error("Event.Can should reflect the matrix")
@@ -84,8 +95,8 @@ func TestCapabilityDivergences(t *testing.T) {
 
 func TestQuirkRegistry(t *testing.T) {
 	qs := Quirks()
-	if len(qs) != 37 {
-		t.Fatalf("expected the 37 seeded quirks, got %d", len(qs))
+	if len(qs) != 54 {
+		t.Fatalf("expected the 54 seeded quirks, got %d", len(qs))
 	}
 	seen := map[int]bool{}
 	for _, q := range qs {
@@ -97,8 +108,12 @@ func TestQuirkRegistry(t *testing.T) {
 		}
 		seen[q.ID] = true
 	}
-	if got := len(QuirksFor(ProviderCursor)); got == 0 {
-		t.Error("cursor quirks missing")
+	// The two Copilot dialects are registered separately on purpose: the CLI
+	// rows and the VS Code rows are what make the split legible.
+	for _, p := range []Provider{ProviderCursor, ProviderCopilotCLI, ProviderVSCodeCopilot} {
+		if len(QuirksFor(p)) == 0 {
+			t.Errorf("%s quirks missing", p)
+		}
 	}
 }
 

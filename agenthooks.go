@@ -313,6 +313,10 @@ func (r *Runner) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	}
 
 	provider, conf := detectProvider(inv, payload)
+	// The generated vscode-copilot file is loaded by the Copilot CLI too; when
+	// the CLI is the runtime, its own env demotes the flag so the session gets
+	// the CLI's capability row and flat response schema.
+	provider = demoteVSCodeToCLI(provider)
 	if provider == "" {
 		r.logger.Error("agenthooks: cannot detect provider; emitting neutral no-op", "payload_bytes", len(payload))
 		_, _ = fmt.Fprint(stdout, "{}")
@@ -324,14 +328,17 @@ func (r *Runner) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	}
 
 	var typed any
-	if inv.mode == "notify" {
+	switch {
+	case inv.mode == "notify":
 		typed, err = decodeCodexNotify(variant, conf, r.now(), payload)
-	} else {
+	case provider == ProviderAntigravity:
+		typed, err = decodeAntigravity(inv.event, variant, conf, r.now(), payload)
+	default:
 		typed, err = decodePayload(provider, variant, conf, r.now(), payload)
 	}
 	if err != nil {
 		r.logger.Error("agenthooks: decode failed; emitting no-op", "provider", provider, "error", err)
-		wire := noOpResponse(provider)
+		wire := passthroughResponse(provider, inv.event)
 		_, _ = stdout.Write(wire.Stdout)
 		return wire.ExitCode
 	}
@@ -373,7 +380,7 @@ func (r *Runner) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	// express the manifest matcher (§7).
 	if hctx.Err() == nil && inv.filter != nil {
 		if tool := toolOf(typed); tool != nil && !inv.filter.Matches(*tool) {
-			wire := noOpResponse(provider)
+			wire := passthroughResponse(provider, base.NativeName)
 			_, _ = stdout.Write(wire.Stdout)
 			return wire.ExitCode
 		}
@@ -384,7 +391,7 @@ func (r *Runner) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 	if hctx.Err() == nil && provider == ProviderCursor && !r.dedupOff && (base.Kind == KindToolPre || base.Kind == KindToolPost) {
 		if r.seenDuplicate(typed) {
 			r.logger.Debug("agenthooks: suppressed duplicate cursor event", "native", base.NativeName)
-			wire := noOpResponse(provider)
+			wire := passthroughResponse(provider, base.NativeName)
 			_, _ = stdout.Write(wire.Stdout)
 			return wire.ExitCode
 		}
@@ -440,7 +447,7 @@ func (r *Runner) Run(ctx context.Context, args []string, stdin io.Reader, stdout
 			core = failCore(pol, base)
 			wire, encErr = encodeDecision(typed, core)
 			if encErr != nil {
-				wire = noOpResponse(provider)
+				wire = passthroughResponse(provider, base.NativeName)
 			}
 		}
 	}

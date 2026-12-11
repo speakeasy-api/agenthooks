@@ -23,17 +23,25 @@ type invocation struct {
 	payload     string
 	timeout     time.Duration
 	filter      *ToolMatcher
+	// event is the native event name for dialects whose payload omits it
+	// (Antigravity, quirk #51); generated configs pass it as --event=.
+	event string
 }
 
 var validProviders = map[Provider]bool{
-	ProviderClaudeCode: true,
-	ProviderCursor:     true,
-	ProviderCodex:      true,
-	ProviderGemini:     true,
-	ProviderOpenCode:   true,
-	ProviderOpenClaw:   true,
-	ProviderKimi:       true,
-	ProviderCopilot:    true,
+	ProviderClaudeCode:  true,
+	ProviderCursor:      true,
+	ProviderCodex:       true,
+	ProviderGemini:      true,
+	ProviderOpenCode:    true,
+	ProviderOpenClaw:    true,
+	ProviderKimi:        true,
+	ProviderAntigravity: true,
+	ProviderCopilotCLI:  true,
+	// VS Code ships no provider env marker and no field Claude Code doesn't
+	// also send, so this one is reachable by the generated --provider flag
+	// only: neither detectFromEnv nor detectFromShape can produce it.
+	ProviderVSCodeCopilot: true,
 }
 
 func parseArgs(args []string) (*invocation, error) {
@@ -64,14 +72,23 @@ func parseArgs(args []string) (*invocation, error) {
 			inv.argvPayload = true
 		case strings.HasPrefix(a, "--provider="):
 			p := Provider(strings.TrimPrefix(a, "--provider="))
-			if p == "kimi" {
+			switch p {
+			case "kimi":
 				p = ProviderKimi
+			case "agy":
+				p = ProviderAntigravity
+			case "copilot":
+				// Configs generated before the Copilot split still pass the
+				// old slug; rejecting it would fail every installed hook.
+				p = ProviderCopilotCLI
 			}
 			if !validProviders[p] {
 				return nil, fmt.Errorf("agenthooks: unknown provider %q", p)
 			}
 			inv.provider = p
 			inv.confidence = DetectionConfig
+		case strings.HasPrefix(a, "--event="):
+			inv.event = strings.TrimPrefix(a, "--event=")
 		case strings.HasPrefix(a, "--variant="):
 			inv.variant = Variant(strings.TrimPrefix(a, "--variant="))
 		case strings.HasPrefix(a, "--timeout="):
@@ -129,13 +146,44 @@ func detectFromEnv() (Provider, bool) {
 	}
 	// Copilot cross-sets CLAUDE_PLUGIN_ROOT/CLAUDE_PROJECT_DIR into hook
 	// processes (observed on CLI 1.0.80), so it must be checked before Claude.
-	if os.Getenv("COPILOT_CLI") != "" || os.Getenv("COPILOT_PLUGIN_ROOT") != "" || os.Getenv("COPILOT_PLUGIN_DATA") != "" {
-		return ProviderCopilot, true
+	if copilotCLIEnv() {
+		return ProviderCopilotCLI, true
 	}
-	if os.Getenv("CLAUDE_PROJECT_DIR") != "" || os.Getenv("CLAUDE_PLUGIN_ROOT") != "" {
+	if os.Getenv("CLAUDECODE") == "1" || os.Getenv("CLAUDE_PROJECT_DIR") != "" || os.Getenv("CLAUDE_PLUGIN_ROOT") != "" {
 		return ProviderClaudeCode, true
 	}
 	return "", false
+}
+
+// copilotCLIEnv reports whether the Copilot CLI spawned this process. These
+// are the CLI's own variables, not ones agenthooks injects; VS Code Copilot
+// Chat sets no marker at all, which is what makes their absence meaningful in
+// demoteVSCodeToCLI.
+func copilotCLIEnv() bool {
+	return os.Getenv("COPILOT_CLI") != "" || os.Getenv("COPILOT_PLUGIN_ROOT") != "" || os.Getenv("COPILOT_PLUGIN_DATA") != ""
+}
+
+// demoteVSCodeToCLI resolves which of the two runtimes that read the SAME hook
+// file is actually running us, and is the one place a --provider flag is
+// overridden rather than obeyed.
+//
+// VS Code Copilot Chat and the Copilot CLI glob the same two directories
+// (~/.copilot/hooks, .github/hooks), so every file install writes is loaded by
+// both. PascalCase event keys make the INPUT identical — that is the CLI's
+// documented Claude-compat mode — but the CLI reads decisions from a FLAT body
+// while VS Code reads them from a nested hookSpecificOutput. The CLI is the
+// only one of the pair that marks its hook processes, so its env is the
+// discriminator and --provider=vscode-copilot is the default it overrides.
+//
+// Resolving the runtime here, before decode, means each session gets the
+// already-correct capability row and encoder with no branch downstream:
+// decodeCopilot's Claude-shaped fallthrough handles the snake_case payload and
+// encodeCopilot answers flat.
+func demoteVSCodeToCLI(p Provider) Provider {
+	if p == ProviderVSCodeCopilot && copilotCLIEnv() {
+		return ProviderCopilotCLI
+	}
+	return p
 }
 
 func detectFromShape(payload []byte) (Provider, bool) {
@@ -146,11 +194,13 @@ func detectFromShape(payload []byte) (Provider, bool) {
 		ToolCallID     string `json:"tool_call_id"`
 		// Raw, not string: Copilot ships an epoch-ms NUMBER here and a typed
 		// mismatch would fail the whole probe, not just this field.
-		Timestamp      json.RawMessage `json:"timestamp"`
-		SessionIDCamel string          `json:"sessionId"`
-		Seq            json.RawMessage `json:"seq"`
-		Hook           string          `json:"hook"`
-		Event          json.RawMessage `json:"event"`
+		Timestamp           json.RawMessage `json:"timestamp"`
+		SessionIDCamel      string          `json:"sessionId"`
+		ConversationIDCamel string          `json:"conversationId"`
+		WorkspacePaths      json.RawMessage `json:"workspacePaths"`
+		Seq                 json.RawMessage `json:"seq"`
+		Hook                string          `json:"hook"`
+		Event               json.RawMessage `json:"event"`
 	}
 	if err := json.Unmarshal(payload, &probe); err != nil {
 		return "", false
@@ -162,11 +212,15 @@ func detectFromShape(payload []byte) (Provider, bool) {
 		return ProviderOpenClaw, true
 	case probe.Hook != "" && jsonPresent(probe.Seq):
 		return ProviderOpenCode, true
+	// Antigravity is the only dialect keying the session on camelCase
+	// conversationId alongside a workspacePaths list.
+	case probe.ConversationIDCamel != "" && jsonPresent(probe.WorkspacePaths):
+		return ProviderAntigravity, true
 	// Copilot is the only dialect keying the session on camelCase sessionId;
 	// its payloads carry no event-name field at all on most events, so this is
 	// the discriminator (verified against Copilot CLI 1.0.80).
 	case probe.SessionIDCamel != "":
-		return ProviderCopilot, true
+		return ProviderCopilotCLI, true
 	case probe.ConversationID != "":
 		return ProviderCursor, true
 	case probe.HookEventName != "" && isCamel(probe.HookEventName):

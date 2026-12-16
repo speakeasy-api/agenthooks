@@ -113,7 +113,7 @@ func (c codexLaunchContext) cacheKey() string {
 		_, _ = h.Write([]byte(value))
 		_, _ = h.Write([]byte{0})
 	}
-	writeHashPart("agenthooks-codex-mcp-v1")
+	writeHashPart("agenthooks-codex-mcp-v2")
 	writeHashPart(c.CWD)
 	writeHashPart(c.Executable)
 	writeHashPart(c.Profile)
@@ -121,6 +121,6 @@ func (c codexLaunchContext) cacheKey() string {
 	for _, arg := range c.Overrides {
 		writeHashPart(arg)
 	}
-	hashLaunchEnvironment(writeHashPart)
+	hashLaunchEnvironment(writeHashPart, codexEnvRefs(codexConfigPath()))
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }

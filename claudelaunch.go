@@ -204,7 +204,7 @@ func (c claudeLaunchContext) cacheKey() string {
 		_, _ = h.Write([]byte(s))
 		_, _ = h.Write([]byte{0})
 	}
-	writeHashPart("agenthooks-claude-mcp-v3")
+	writeHashPart("agenthooks-claude-mcp-v4")
 	writeHashPart(c.ProjectDir)
 	// Two Claude installs can present different inventories from one project
 	// dir, so the snapshot is only reusable for the binary that produced it.
@@ -212,6 +212,7 @@ func (c claudeLaunchContext) cacheKey() string {
 	writeHashPart(strconv.FormatBool(c.StrictMCP))
 	writeHashPart(strconv.FormatBool(c.Bare))
 	writeHashPart(strconv.FormatBool(c.SafeMode))
+	var settings [][]byte
 	for i := 0; i < len(c.ReplayArgs); i++ {
 		writeHashPart(c.ReplayArgs[i])
 		if c.ReplayArgs[i] == "--settings" && i+1 < len(c.ReplayArgs) {
@@ -219,27 +220,15 @@ func (c claudeLaunchContext) cacheKey() string {
 			if data, ok := c.readValue(value); ok {
 				sum := sha256.Sum256(data)
 				writeHashPart(hex.EncodeToString(sum[:]))
+				settings = append(settings, data)
 			}
 		}
 		if c.ReplayArgs[i] == "--plugin-dir" && i+1 < len(c.ReplayArgs) {
 			c.hashPluginDir(c.ReplayArgs[i+1], writeHashPart)
 		}
 	}
-	hashLaunchEnvironment(writeHashPart)
+	hashLaunchEnvironment(writeHashPart, claudeEnvRefs(c.claudeConfigFiles(), settings...))
 	return hex.EncodeToString(h.Sum(nil))[:32]
-}
-
-func hashLaunchEnvironment(writeHashPart func(string)) {
-	env := append([]string(nil), os.Environ()...)
-	sort.Strings(env)
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		switch name {
-		case "CLAUDE_PID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_ENV_FILE", "CODEX_THREAD_ID", "CODEX_TURN_ID", "CODEX_PID", "PWD", "OLDPWD", "SHLVL", "_":
-			continue
-		}
-		writeHashPart(kv)
-	}
 }
 
 func (c claudeLaunchContext) hashPluginDir(value string, writeHashPart func(string)) {

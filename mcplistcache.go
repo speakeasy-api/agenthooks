@@ -50,9 +50,9 @@ func (r *Runner) claudeMCPListEntries(launch claudeLaunchContext) []mcpConfigEnt
 }
 
 func (r *Runner) claudeMCPListSnapshot(ctx context.Context, launch claudeLaunchContext) ([]mcpConfigEntry, bool) {
-	return r.cachedMCPListEntries(ctx, launch.cacheKey(), func(ctx context.Context) ([]mcpConfigEntry, bool) {
+	return r.cachedMCPListEntries(ctx, launch.cacheKey(), r.limitMCPProbe(func(ctx context.Context) ([]mcpConfigEntry, bool) {
 		return runClaudeMCPList(ctx, launch)
-	})
+	}))
 }
 
 func (r *Runner) cachedMCPListEntries(parent context.Context, key string, probe func(context.Context) ([]mcpConfigEntry, bool)) ([]mcpConfigEntry, bool) {
@@ -176,9 +176,9 @@ func (r *Runner) warmCodexMCP(launch codexLaunchContext) {
 }
 
 func (r *Runner) codexMCPListEntries(ctx context.Context, launch codexLaunchContext) ([]mcpConfigEntry, bool) {
-	return r.cachedMCPListEntries(ctx, launch.cacheKey(), func(ctx context.Context) ([]mcpConfigEntry, bool) {
+	return r.cachedMCPListEntries(ctx, launch.cacheKey(), r.limitMCPProbe(func(ctx context.Context) ([]mcpConfigEntry, bool) {
 		return runCodexMCPList(ctx, launch)
-	})
+	}))
 }
 
 func cleanupMCPListCache(dir string, now time.Time) {
